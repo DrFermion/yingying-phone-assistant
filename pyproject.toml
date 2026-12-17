@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yingying-phone-assistant"
+version = "1.0.0"
+description = "荧荧手机助手 — AI 通过 ADB 自主操作安卓手机（截图 + 界面元素 + 大模型工具调用，零依赖）"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "DrFermion" }]
+keywords = ["android", "adb", "ai-agent", "phone-automation", "deepseek", "llm"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+]
+dependencies = []
+
+[project.optional-dependencies]
+# 可选：装了 Pillow 会把截图缩小后再发给模型（省 token）。不装也能跑。
+vision = ["pillow>=9"]
+# 可选：给 `yyphone gui` 的界面用（Windows/macOS 官方 Python 自带 tkinter，一般不用装）。
+gui = []
+
+[project.scripts]
+yyphone = "yyphone.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["yyphone*"]
+
+[tool.setuptools.package-data]
+yyphone = ["py.typed"]

@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.venv/
+venv/
+
+# 本地配置 / 密钥
+.env
+.env.*
+!.env.example
+.env.local
+
+# 运行产物
+yyphone_shots/
+*.log
+screenshots/
+out/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
