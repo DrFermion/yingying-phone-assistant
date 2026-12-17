@@ -14,7 +14,7 @@
 - **大模型 function calling**：每步把「截图 + 界面元素清单 + 上一步结果」发给模型（默认 DeepSeek `deepseek-flash`，也支持任何 OpenAI 兼容的看图+工具调用接口），模型在 11 个工具里选一个调用
 - **悬浮球 + 确认弹窗 + 前台服务**：运行时屏幕边上有个「荧」悬浮球显示第几步；支付/删除/发送这类敏感操作会弹卡片要你点「允许/拒绝」；通知栏常驻任务进度和「停止」按钮
 - **三层安全护栏**：银行/支付/2FA/密码管理器类 App 整类拦截；敏感点击先确认；密码/验证码输入框永不代填
-- **零第三方依赖**：只用了 Android 框架自带 API（`org.json`、`HttpURLConnection`、框架控件），APK 只有 ~130 KB，不用 AndroidX
+- **零第三方依赖**：只用了 Android 框架自带 API（`org.json`、`HttpURLConnection`、框架控件），APK 只有 ~230 KB，不用 AndroidX
 
 仓库里同时附带一个**电脑端命令行工具 `yyphone`**（Python，零依赖）：用电脑通过 ADB 控制手机——适合在 PC 上调试、批量跑任务，或者手机不方便装 App 时用。
 
@@ -264,7 +264,7 @@ CI（GitHub Actions）：Python 3.9/3.11/3.13/3.14 + Windows 3.13 跑全部单�
 
 **YingYing Phone Assistant** puts an AI agent *inside* the phone, the way "AI phones" work: an Android app that uses an **AccessibilityService** to read the on-screen UI tree, `takeScreenshot()` to see the screen, `dispatchGesture()` to tap/swipe/type, and an OpenAI-compatible LLM (DeepSeek `deepseek-flash` by default) with function calling to decide what to do next — 11 tools (`tap`, `tap_text`, `long_press`, `swipe`, `scroll`, `input_text`, `press_key`, `open_app`, `open_url`, `wait`, `done`).
 
-- **Install**: grab the APK from [Releases](https://github.com/DrFermion/yingying-phone-assistant/releases/latest), or `cd android && ./gradlew assembleDebug`. Android 11+ (API 30+). Zero third-party dependencies (~130 KB).
+- **Install**: grab the APK from [Releases](https://github.com/DrFermion/yingying-phone-assistant/releases/latest), or `cd android && ./gradlew assembleDebug`. Android 11+ (API 30+). Zero third-party dependencies (~230 KB).
 - **Setup**: enable the app's Accessibility Service (Settings → Accessibility), grant "Display over other apps" (overlay), allow notifications, and paste your API key in the app (or any OpenAI-compatible vision + tool-calling endpoint). On Xiaomi/HyperOS: also enable Auto-start, battery policy = No restrictions, and under Permissions → Other permissions allow "Display pop-up windows while running in background" and "Display floating windows".
 - **Use**: type a task, tap ▶. A floating bubble shows the step count, a notification shows progress + Stop, risky actions pop a confirm card (Allow / Deny).
 - **Safety**: banking/payment/2FA/password-manager packages are blocked outright; risky targets (pay, delete, send, order…) need confirmation; password/OTP fields are never filled.
