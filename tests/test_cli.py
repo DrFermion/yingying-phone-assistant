@@ -79,6 +79,7 @@ class TestDoctor(unittest.TestCase):
         buf = io.StringIO()
         env = {"YYPHONE_API_KEY": "sk-test-1234"}
         with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch("yyphone.cli.load_dotenv"), \
                 mock.patch("yyphone.cli.find_adb", return_value="adb"), \
                 mock.patch("yyphone.cli.list_devices", return_value=[{"serial": "S1", "state": "device"}]), \
                 mock.patch("yyphone.cli.ADBDevice", return_value=dev), \
@@ -96,6 +97,7 @@ class TestDoctor(unittest.TestCase):
         dev = DoctorDevice(open(os.path.join(ROOT, "tests", "sample_ui.xml"), encoding="utf-8").read())
         buf = io.StringIO()
         with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch("yyphone.cli.load_dotenv"), \
                 mock.patch("yyphone.cli.find_adb", return_value="adb"), \
                 mock.patch("yyphone.cli.list_devices", return_value=[{"serial": "S1", "state": "device"}]), \
                 mock.patch("yyphone.cli.ADBDevice", return_value=dev), \
@@ -110,6 +112,7 @@ class TestDoctor(unittest.TestCase):
         fake_client = mock.Mock()
         fake_client.ping.return_value = "OK"
         with mock.patch.dict(os.environ, {"YYPHONE_API_KEY": "sk-test-1234"}, clear=True), \
+                mock.patch("yyphone.cli.load_dotenv"), \
                 mock.patch("yyphone.cli.find_adb", return_value="adb"), \
                 mock.patch("yyphone.cli.list_devices", return_value=[{"serial": "S1", "state": "device"}]), \
                 mock.patch("yyphone.cli.ADBDevice", return_value=dev), \
@@ -123,6 +126,7 @@ class TestDoctor(unittest.TestCase):
     def test_doctor_no_device(self):
         buf = io.StringIO()
         with mock.patch.dict(os.environ, {"YYPHONE_API_KEY": "sk-x"}, clear=True), \
+                mock.patch("yyphone.cli.load_dotenv"), \
                 mock.patch("yyphone.cli.find_adb", return_value="adb"), \
                 mock.patch("yyphone.cli.list_devices", return_value=[]), \
                 contextlib.redirect_stdout(buf):

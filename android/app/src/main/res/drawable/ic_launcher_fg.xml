@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 四角星（荧荧的闪光）+ 小星点 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M52,24 L58.5,46.5 L81,53 L58.5,59.5 L52,82 L45.5,59.5 L23,53 L45.5,46.5 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M74,26 L76,32 L82,34 L76,36 L74,42 L72,36 L66,34 L72,32 Z" />
+</vector>

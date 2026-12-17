@@ -83,3 +83,49 @@ ui.py (parse_uiautomator_xml → UIDump → UIElement)
 - 没有实现多设备并行任务；`--serial` 单设备。
 - 没有录制回放（可考虑把 `RunResult.actions` 存成 JSON 做回放脚本）。
 - Windows 控制台下 emoji 显示取决于终端（Windows Terminal 正常；老 conhost 可能显示方块），`cli._setup_stdout()` 已强制 utf-8 输出避免 UnicodeEncodeError。
+
+## 6. 安卓端（`android/`）架构与踩坑
+
+### 类结构
+
+```text
+MainActivity            权限引导(无障碍/悬浮窗/通知) / 模型配置(SharedPreferences "yy_prefs") / 任务输入 /
+                        实时日志(AgentController.Listener) / 支持 am start 传参(--es task 等)
+        │
+        ▼
+AgentService            前台服务(dataSync 类型) + 常驻通知(进度 + 停止) → 调 AgentController.start()
+        │
+        ▼
+AgentController         单线程 Executor 跑 loop()：observe() → LlmClient.chat() → execute(tool) → 再 observe
+   │  ├─ AgentAccessibilityService：root() / takeScreenshot() / dispatchGesture / performGlobalAction
+   │  ├─ UiTree：无障碍节点树拍平 → [n] 编号 + tapCx/tapCy（继承最近可点击祖先中心）+ 模糊打分查找
+   │  ├─ LlmClient：HttpURLConnection + org.json，图片 image_url(data:image/jpeg;base64) + tools，429/5xx 重试 2 次
+   │  ├─ SafetyPolicy：与 Python 端同一套三层（敏感包名 / 敏感词 / 密码框）
+   │  └─ OverlayManager：「荧」悬浮球 + 确认卡片(CompletableFuture 阻塞 Agent 线程直到点允许/拒绝)
+        │
+        ▼
+   AgentController.Listener(主线程回调) → MainActivity 日志 / tv_state / 按钮状态
+```
+
+### 和 Python 端的对应关系
+
+| Python (yyphone/) | Android (com.yingying.phoneassistant) |
+| --- | --- |
+| `ui.py`（uiautomator XML 解析） | `UiTree.java`（AccessibilityNodeInfo 遍历，字段/打分/排序规则一致） |
+| `adb.py`（screenshot / tap / input_text …） | `AgentAccessibilityService.java`（takeScreenshot / dispatchGesture / performGlobalAction / ACTION_SET_TEXT） |
+| `provider.py` | `LlmClient.java` |
+| `safety.py` | `SafetyPolicy.java`（包名/关键词/提示词列表一致） |
+| `agent.py`（SYSTEM_PROMPT、TOOLS、循环） | `AgentController.java`（SYSTEM_PROMPT/TOOLS_JSON/loop 基本逐句对应） |
+
+Android 端独有：悬浮球 / 确认卡片（`OverlayManager`）、前台服务通知（`AgentService`）、唤醒锁、应用显示名匹配（`PackageManager.queryIntentActivities` 读中文 label）。
+
+### 真机踩过的坑（改代码时别退回去）
+
+1. **点击一律"手势优先"**：`AccessibilityNodeInfo.performAction(ACTION_CLICK)` 是同步 binder 调用，目标 App 主线程正忙（启动视频页等）时会卡几十秒到卡死。`doTapLike/doTapText` 先 `dispatchGesture`（60ms 点按），失败才回退 `clickElement()`——而 `clickElement()` 放在独立线程 `Future.get(2.5s)` 超时保护里。
+2. **单点手势 Path 必须有一小段线**：`Path` 只有 `moveTo(x,y)` 时 `StrokeDescription` 会拒绝 → 加 `lineTo(x+0.01f, y+0.01f)`。
+3. **MIUI/HyperOS 后台冻结**：`foregroundServiceType="specialUse"` 的前台服务小米不认，切后台约 5 秒后整个进程被冻（`/proc/<pid>/task/*/wchan` 全是 `do_freezer_trap`，线程全部挂起，日志停住、什么都不发生）。换成 `dataSync` 类型（`FOREGROUND_SERVICE_DATA_SYNC` + `FOREGROUND_SERVICE_TYPE_DATA_SYNC`）后不再被冻；再加 `FULL_WAKE_LOCK` 保持亮屏。还需要引导用户开：自启动 / 省电策略无限制 / 后台弹出界面 / 显示悬浮窗。
+4. **MIUI 拦后台启动 Activity**：`startActivity` 被拒（logcat `MIUILOG- Permission Denied Activity` / `Abort background activity starts`）→ 需「后台弹出界面」= 始终允许；没给的话 `doOpenApp` 自动回退：`performGlobalAction(HOME)` → 找 launcher 树里 label 匹配的图标 → `dispatchTap`。注意 MIUI 桌面上的「时钟」小组件点开的是日历，不是时钟 App。
+5. **动作后要等界面稳定**：tap/swipe 后 400–450ms、press_key 后 500ms、open_app 后 1.3s、输入后 250ms，否则下一步截图会拍到动画中间态或旧树。
+6. **无障碍服务会被 force-stop / 冻结打断**：`am force-stop` 会清掉 `enabled_accessibility_services`；被冻结后恢复时系统可能 unbind 再 rebind 一次（日志里会看到"断开→连接"）。测试时尽量别 force-stop，改用 `settings put secure enabled_accessibility_services` 重新启用。
+7. **`takeScreenshot` 可行**：Android 11+ 无障碍服务内直接截图，不需要 MediaProjection 授权弹窗；失败（如 `FLAG_SECURE`）会抛异常，代码把截图错误写进观察文本让模型只用元素树。
+8. **Android 14+ 的 `ACTION_IME_ENTER` 是 `AccessibilityAction` 对象**，要用 `.getId()` 调 `performAction(int)`。

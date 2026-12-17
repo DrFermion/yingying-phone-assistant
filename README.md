@@ -2,416 +2,276 @@
 
 [![CI](https://github.com/DrFermion/yingying-phone-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/DrFermion/yingying-phone-assistant/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
+[![Android](https://img.shields.io/badge/android-11%2B%20(API%2030%2B)-3ddc84)](https://developer.android.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Dependencies](https://img.shields.io/badge/dependencies-zero-success)](#)
 
-**接入大模型 API 后，让 AI 像「AI 手机」一样替你操作一台真正的安卓手机。**
+**像「AI 手机」那样，在手机里内置一个高权限 Agent——你用一句自然语言说要手机做什么，它自己看屏幕、点按钮、滑动、输入、开应用，直到把事办完。**
 
-你用一句自然语言说要手机做什么，它循环地：**截屏 + 读界面元素树 → 让模型思考 → 调用工具（点击 / 输入 / 滑动 / 启动应用…）→ 用 ADB 在手机上执行 → 再看新屏幕**，直到任务完成。
+和只会在电脑上发 ADB 命令的脚本不同，**主产品是一个直接装在安卓手机里的 App**：
 
-- 纯 Python 标准库实现（**零第三方依赖**），Python 3.9+
-- 支持 **截图视觉 + Android 界面元素树** 双通道感知：有元素树时点得准，没有元素树（游戏、自绘界面）时靠视觉
-- 支持 **DeepSeek**（默认）以及任何 **OpenAI 兼容** 的看图 + 工具调用模型
-- 三种用法：`yyphone gui`（图形界面，实时看手机画面）、`yyphone run "任务"`（一条命令）、`yyphone chat`（对话式）
-- 内置 **安全护栏**：银行/支付/2FA/密码管理器应用直接拦截；支付、删除、发送等敏感点击先确认；密码/验证码输入框永不代填
+- **无障碍服务**（AccessibilityService）：读取当前界面的控件树（文字、图标描述、是否可点、坐标），执行点击 / 长按 / 滑动 / 输入 / 返回 / 主页
+- **服务内截屏**（`AccessibilityService.takeScreenshot`，Android 11+，**无需**弹 MediaProjection 录屏授权框）
+- **大模型 function calling**：每步把「截图 + 界面元素清单 + 上一步结果」发给模型（默认 DeepSeek `deepseek-flash`，也支持任何 OpenAI 兼容的看图+工具调用接口），模型在 11 个工具里选一个调用
+- **悬浮球 + 确认弹窗 + 前台服务**：运行时屏幕边上有个「荧」悬浮球显示第几步；支付/删除/发送这类敏感操作会弹卡片要你点「允许/拒绝」；通知栏常驻任务进度和「停止」按钮
+- **三层安全护栏**：银行/支付/2FA/密码管理器类 App 整类拦截；敏感点击先确认；密码/验证码输入框永不代填
+- **零第三方依赖**：只用了 Android 框架自带 API（`org.json`、`HttpURLConnection`、框架控件），APK 只有 ~130 KB，不用 AndroidX
+
+仓库里同时附带一个**电脑端命令行工具 `yyphone`**（Python，零依赖）：用电脑通过 ADB 控制手机——适合在 PC 上调试、批量跑任务，或者手机不方便装 App 时用。
+
+---
+
+## 目录
+
+- [一、安卓 App（推荐，主产品）](#一安卓-app推荐主产品)
+  - [安装](#1-安装)
+  - [首次设置（4 步）](#2-首次设置4-步)
+  - [开始用](#3-开始用)
+  - [小米 / 红米（HyperOS / MIUI）特别注意](#4-小米--红米hyperos--miui特别注意)
+  - [手机端工具（模型可调用的 11 个）](#5-手机端工具模型可调用的-11-个)
+  - [安全设计](#6-安全设计)
+  - [真机实测记录](#7-真机实测记录)
+  - [已知限制](#8-已知限制)
+- [二、电脑端 CLI（yyphone，Python）](#二电脑端-cliyyphonepython)
+- [三、项目结构](#三项目结构)
+- [四、开发与测试](#四开发与测试)
+- [English quickstart](#english-quickstart)
+- [License](#license)
+
+---
+
+# 一、安卓 App（推荐，主产品）
 
 ```text
 🎯 任务: 打开设置，找到电池页面，告诉我电池电量是多少（百分比）
-── 第 1 步 · 前台 com.android.launcher · 识别到 5 个元素
-💭 先点击桌面上的「设置」。
-▶ tap({"index": 2}) → OK: 已点击 (540,510) 「设置」
-── 第 2 步 · 前台 com.android.settings · 识别到 5 个元素
-💭 进入设置页面了，接下来点击「电池」。
-▶ tap({"index": 1}) → OK: 已点击 (540,360) 「电池」
-── 第 3 步 · 前台 com.android.settings · 识别到 3 个元素
-💭 电池页面显示「电池电量 67%」，状态为「正在充电」。
-▶ done(success=True, summary=已打开设置 → 电池页面，电池电量为 67%（正在充电）。)
-✅ 完成（6.3 秒，3 步）: 已打开设置 → 电池页面，电池电量为 67%（正在充电）。
-   tokens: 输入 12082 / 输出 205 / 合计 12287
+── 第 1 步 · 前台 com.miui.home · 识别到 34 个元素
+💭 打开设置。
+▶ open_app({"app":"设置"}) → OK: 已启动「设置」(com.android.settings)
+── 第 2 步 · 前台 com.android.settings · 识别到 32 个元素
+💭 点击「省电与电池」。
+▶ tap_text({"text":"省电与电池"}) → OK: 已点击 (540,1347) 元素[21]「省电与电池」
+── 第 3 步 · 前台 com.miui.securitycenter · 识别到 26 个元素
+💭 页面显示「剩余电量 100%」。
+▶ done(success=True, summary=已打开「省电与电池」页面，电池电量为 100%（均衡模式）。)
+✅ 完成（3 步，25,000 tokens）：已打开「省电与电池」页面，电池电量为 100%（均衡模式）。
 ```
 
----
+## 1. 安装
 
-## 1. 它能做什么
+**方式 A（推荐）**：从 [Releases](https://github.com/DrFermion/yingying-phone-assistant/releases/latest) 下载 `yingying-phone-assistant-v2.0.0.apk`，手机点开安装（允许「安装未知应用」），或连电脑：
 
-| 类型 | 例子 |
+```bash
+adb install yingying-phone-assistant-v2.0.0.apk
+```
+
+**方式 B**：自己构建（需要 JDK 17 + Android SDK platform 35 / build-tools 35）：
+
+```bash
+cd android
+./gradlew assembleDebug          # 产物: app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+- 最低要求 **Android 11（API 30）**，目标 API 35；已在 **小米 15 Pro（Android 16 / HyperOS）** 上实测通过。
+- 真的没有任何第三方依赖：没有 AndroidX、没有 OkHttp、没有 Kotlin——`app/build.gradle` 里 `dependencies` 是空的。
+
+## 2. 首次设置（4 步）
+
+打开 App「荧荧手机助手」，首页会看到 ① 权限与开关 / ② 大模型配置 / ③ 让荧荧做什么 三块：
+
+1. **无障碍服务（必须）**：点「去开启」→ 系统「无障碍」列表里找到「荧荧手机助手」→ 打开。
+   - 这是整个 App 的"手和眼"：读界面、截屏、手势、返回/主页都靠它。
+2. **悬浮窗（建议）**：点「去授权」允许「显示在其他应用的上层」。
+   - 用于两件事：「荧」悬浮球（显示当前第几步、点一下回到 App）；敏感操作确认卡片。
+   - 不给也能跑，但敏感操作确认会直接按"拒绝"处理。
+3. **通知与后台保活（建议）**：点「开启」→ 允许通知、并在弹出的电池优化里选「不限制」。
+4. **大模型配置**：填 **API Key**（DeepSeek 的 `sk-…`；Base URL 默认 `https://api.deepseek.com`，模型默认 `deepseek-flash`）→ 点「保存配置」→ 点「测试连接」看到 `✅ 连通：deepseek-flash 回复「OK」` 即可。
+   - 换其他服务商：填 OpenAI 兼容的 Base URL 和模型名即可（必须支持**图片输入**和**function calling**）。
+
+## 3. 开始用
+
+1. 在 ③ 输入一句任务，比如 `打开设置，找到电池页面，告诉我电量百分比`
+2. 点 **▶ 开始执行**。App 自动退到后台：
+   - 屏幕边上出现蓝色「荧」悬浮球（可拖动），上面数字是当前第几步；
+   - 通知栏显示「荧荧正在执行任务」+ 任务内容 + **停止**按钮；
+   - 屏幕下方实时滚动日志，任务结束后显示 `✅ 完成（N 步）：…` 或 `❌ 未完成（原因）：…`
+3. 想中途停下：点通知栏的「停止」，或回到 App 点「■ 停止」。
+4. 敏感操作（点「支付」「删除」「发送」「下单」…或者目标是支付宝这种含敏感词的应用）：屏幕中央弹出确认卡片，写着要做什么、为什么被拦，你点 **允许** 或 **拒绝**（120 秒不点按拒绝处理）。
+
+也支持**脚本/自动化启动**（比如用 Tasker、电脑 ADB、或者自己的脚本）：
+
+```bash
+adb shell am start -n com.yingying.phoneassistant/.MainActivity \
+  --es task '打开设置，看看电池电量' \
+  [--es api_key sk-xxx] [--es base_url https://api.deepseek.com] [--es model deepseek-flash] \
+  [--ei max_steps 30] [--ez auto_confirm true] [--ez auto_start true]
+
+# 调试日志（debug 包可用 run-as 读）
+adb shell run-as com.yingying.phoneassistant cat files/agent_log.txt
+```
+
+`auto_start` 默认 true（带 `task` 就开跑）；`api_key/base_url/model/max_steps/auto_confirm` 传了会写进 App 配置。
+
+## 4. 小米 / 红米（HyperOS / MIUI）特别注意
+
+小米系系统对后台应用很激进，**不设置这几项，切到别的 App 后几秒钟你的 Agent 就会被系统冻结**（实测进程全部线程卡在 `do_freezer_trap`，什么都不发生）。到「设置 → 应用设置 → 应用管理 → 荧荧手机助手」里：
+
+| 位置 | 设置 |
 | --- | --- |
-| 查信息 | 「打开设置看电池电量」「看看相册最新一张照片是什么时候拍的」「打开时钟看世界时钟」 |
-| 改设置 | 「打开设置 → 显示，把深色模式打开」「打开设置 → WLAN，确认现在连的是哪个网」 |
-| 用 App | 「打开计算器算 23×47」「打开浏览器搜索今天伦敦天气」「打开 bilibili 看首页第一个视频标题」 |
-| 多步任务 | 「打开设置 → 关于手机，把设备名称改成『荧荧的手机』」（中文输入需要 ADBKeyboard，见 §5） |
+| 应用信息页 | **自启动** → 开 |
+| 应用信息页 → 省电策略 | **无限制** |
+| 权限管理 → 其他权限 | **后台弹出界面** → 始终允许（不设的话 `open_app` 的"从后台拉起应用"会被系统拒掉，只能回桌面点图标） |
+| 权限管理 → 其他权限 | **显示悬浮窗** → 始终允许（悬浮球/确认弹窗） |
+| 通知管理 | 允许通知 |
 
-更多示例见 [`examples/tasks.md`](examples/tasks.md)。
+App 里已经做了兜底：如果「后台弹出界面」没给导致 `startActivity` 被拒，`open_app` 会自动退化为"按主页 → 找图标 → 点一下"，实测也能成功（只是会多花几步）。另外任务运行中 App 会持有唤醒锁（保持亮屏，避免灭屏后截屏全黑），并起一个 `dataSync` 类型的前台服务防止被冻结。
 
-> 只要你的手机能通过 ADB 连接，剩下的它都能试。**先从查信息、改设置这类低风险任务开始**，涉及钱和删除的操作请自己盯着或亲手做（详见 §9）。
+其他厂商（华为/OPPO/vivo/三星）同理：在系统电池/自启动设置里把「荧荧手机助手」设为不受限制即可。
 
----
-
-## 2. 它是怎么做到的
-
-```text
-          ┌──────────────────────────── 循环，直到 done() 或达到 max_steps ───────────────────────────┐
-          ▼                                                                                         │
-┌──────────────────┐   ┌──────────────────────────┐   ┌──────────────────────┐   ┌──────────────┐   │
-│  手机（ADB）      │──▶│ 观察 Observation         │──▶│ 大模型 chat.completions│──▶│ 执行工具动作   │───┘
-│  adb exec-out    │   │ · 截图 PNG (base64)      │   │ · tools=11 个函数     │   │ · 安全策略评估 │
-│  screencap -p    │   │ · 界面元素树（编号+坐标） │   │ · 返回 tool_calls     │   │ · ADB 执行    │
-│  uiautomator     │   │ · 前台应用 / 分辨率       │   └──────────────────────┘   └──────────────┘
-│  dumpsys window  │   └──────────────────────────┘                                            ▲
-└──────────────────┘                                                                           │
-                              ┌─────────────────────────────────────────────────────────────────┘
-                              │ 安全策略：敏感应用 → 拦截 ｜ 敏感操作 → 确认 ｜ 密码框 → 不代填
-```
-
-大模型每一轮会收到三样东西：
-
-1. **当前截图**（PNG，原分辨率，坐标与真实屏幕一致）；
-2. **界面元素清单**：来自 `uiautomator dump`，每个可见控件一行，带编号 `[n]`、文字/描述/资源 id、是否可点击/可输入/密码框，以及**点击中心坐标** `@(x,y)`（不可点击的文字会自动换算到它最近的可点击父容器中心）；
-3. **之前动作的结果**（`OK: 已点击…` / `ERROR: …`）。
-
-然后模型通过 **function calling** 从下面 11 个工具里挑一个调用：
+## 5. 手机端工具（模型可调用的 11 个）
 
 | 工具 | 作用 |
 | --- | --- |
-| `tap(index \| x, y)` | 点击（优先传元素编号 `index`） |
+| `tap(index \| x, y)` | 点击。优先传界面元素编号 `index`（元素清单里的 `[n]`）；也可以给坐标（手势派发） |
 | `tap_text(text, exact)` | 按文字 / 描述 / 资源 id 找元素并点击（最稳，推荐） |
 | `long_press(index \| x, y, duration_ms)` | 长按 |
 | `swipe(x1, y1, x2, y2, duration_ms)` | 精确滑动 |
 | `scroll(direction, distance)` | 翻页滚动（`up`=手指上滑看下面内容…） |
-| `input_text(text, clear)` | 向当前焦点输入框输入文字（`clear=true` 先清空） |
-| `press_key(key)` | `home / back / recent / menu / enter / delete / tab / power / wake / sleep / volume_up / volume_down` |
-| `open_app(app)` | 启动应用，支持常见中英文名（微信、设置、淘宝、Chrome…）或完整包名 |
-| `open_url(url)` | 用系统浏览器打开链接 |
-| `wait(seconds)` | 等页面加载 |
+| `input_text(text, clear)` | 向当前焦点输入框输入文字——**原生支持中文**（`ACTION_SET_TEXT`，不需要 ADBKeyboard） |
+| `press_key(key)` | `home / back / recent / enter` |
+| `open_app(app)` | 启动应用：支持常见中英文名（微信、设置、淘宝、哔哩哔哩…）、应用显示名匹配、完整包名 |
+| `open_url(url)` | 用浏览器打开 http(s) 链接 |
+| `wait(seconds)` | 等待页面加载 |
 | `done(success, summary)` | 结束任务并汇报结果 |
 
-更细的设计说明（上下文控制、错误处理、怎样加新工具）见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
+每一步的观察（发给模型的内容）：
 
----
+1. **当前截图**（JPEG，1080×2400 原分辨率，base64）
+2. **界面元素清单**：无障碍节点拍平后的每个可见控件一行，带编号 `[n]`、文字/描述/资源 id、类名、`可点击/可滚动/已选中/密码框/当前焦点` 标记、以及**点击中心坐标** `@(x,y)`（不可点击的文字会自动换算到最近可点击祖先的中心）
+3. **之前动作的结果**（`OK: …` / `ERROR: …` / `BLOCKED: …` / `USER_DENIED: …`）
 
-## 3. 快速开始（5 分钟）
+上下文控制：只保留最近 2 张截图（更早的替换成占位文字），文字历史全保留。
 
-### 3.1 电脑准备
+## 6. 安全设计
 
-- **Python 3.9 及以上**（Windows / macOS / Linux 都行；Windows 用户直接 `python -m yyphone` 也不用装依赖）
-- **adb（Android platform-tools）**：从 [Android 开发者官网](https://developer.android.com/tools/releases/platform-tools) 下载解压，把目录加进 `PATH`，或者设置环境变量 `YYPHONE_ADB` 指向 `adb` 可执行文件
-  - Windows 常见位置 `C:\Users\<你>\platform-tools\adb.exe`、`C:\platform-tools\adb.exe` 会被自动找到
-- （可选）`pip install pillow`：装了以后可以用 `--max-image-side` 把截图缩小后再发（省 token；默认不缩，避免截图坐标与真实屏幕坐标不一致）
+三层（`SafetyPolicy.java`，与电脑端 `yyphone/safety.py` 同一套规则）：
 
-### 3.2 手机准备
-
-1. 设置 → 关于手机 → 连点「版本号」7 次，开启开发者选项；
-2. 开发者选项 → 打开 **「USB 调试」**；
-3. 用**能传数据的 USB 线**把手机连到电脑（有些线只能充电），手机解锁亮屏，弹窗里点 **「允许 USB 调试」**（勾选「始终允许」更省事）；
-4. 用 `input tap` 模拟点击需要额外权限：**vivo / iQOO** 还要打开开发者选项里的 **「USB 调试（安全设置）」**（会要验证账号）；小米/OPPO 如有点击被拦，打开「USB 调试（安全设置）」或「USB 安装」类开关；华为鸿蒙如连不上请装华为手机助手授权；
-5. 验证：电脑上运行 `adb devices -l`，能看到 `xxxxxxxx  device ...` 就通了（`unauthorized` = 手机上还没点允许；没有条目 = 线/驱动/开关问题）。
-
-手机保持**解锁亮屏**，最好关掉自动锁屏（长时间任务时）。
-
-### 3.3 安装
-
-```bash
-git clone https://github.com/DrFermion/yingying-phone-assistant.git
-cd yingying-phone-assistant
-
-# 方式 A：装成命令（推荐）
-pip install -e .
-yyphone --version
-
-# 方式 B：不安装，直接以模块运行
-python -m yyphone --version
-```
-
-### 3.4 配置 API
-
-把 `.env.example` 复制为 `.env`，填入你的 Key（**DeepSeek 默认**，其余保持不动即可）：
-
-```dotenv
-YYPHONE_API_KEY=sk-你的DeepSeek密钥
-YYPHONE_BASE_URL=https://api.deepseek.com
-YYPHONE_MODEL=deepseek-flash
-```
-
-也支持直接用环境变量：`YYPHONE_API_KEY` / `YYPHONE_BASE_URL` / `YYPHONE_MODEL`，或标准的 `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` + `OPENAI_BASE_URL`（见 §8）。
-
-> `.env` 已被 `.gitignore` 忽略。建议放在项目目录下或 `~/.yyphone/.env`，或者启动前 `export`。**不要把 Key 填进命令行历史里。**
-
-### 3.5 体检
-
-```bash
-yyphone doctor --ping
-```
-
-会检查：adb 路径 / 设备连接 / 型号与系统 / 屏幕分辨率 / 截图 / 界面元素树 / 中文输入支持 / API 配置，并（`--ping` 时）真的调一次模型验证连通：
-
-```text
-🩺 荧荧手机助手 · 体检
-✅ adb: C:\Users\PC\platform-tools\adb.exe
-   · 1234567890  [device]
-✅ 设备 1234567890 已连接
-✅ 手机型号: iQOO 10 Pro（Android 15），屏幕 1260x2800
-✅ 截图正常: 412 KB，耗时 0.31s
-✅ 界面元素树正常: 23 个元素，耗时 0.48s，当前应用 com.iyo.launcher
-⚠️ 中文输入: 未检测到 ADBKeyboard（只输入英文/数字的话不用管）
-✅ API Key: sk-1…cdef（来自 YYPHONE_API_KEY）
-   Base URL: https://api.deepseek.com
-   模型: deepseek-flash
-✅ 模型连通: 回复「OK」，耗时 1.2s
-```
-
-### 3.6 开用
-
-```bash
-# 图形界面：任务输入框 + 实时手机画面 + 每一步在做什么
-yyphone gui
-
-# 一条命令跑完
-yyphone run "打开设置，看电池电量"
-
-# 对话模式：一句一句指挥
-yyphone chat
-
-# 先演练（只看屏幕和模型计划，不动手）—— 第一次玩强烈建议先跑这个
-yyphone run "打开设置，把深色模式打开" --dry-run
-```
-
-常用参数（`run` / `chat` / `gui` 通用）：
-
-| 参数 | 说明 |
-| --- | --- |
-| `--max-steps N` | 最多操作多少步（默认 30） |
-| `--dry-run` | 演练模式：只观察 + 让模型说要做什么，不执行任何动作 |
-| `--yes` / `-y` | 所有敏感操作自动确认（**不建议在陌生界面用**） |
-| `--verbose` / `-v` | 显示模型思考过程（reasoning） |
-| `--serial/-s <序列号>` | 多设备时指定设备 |
-| `--save-shots <目录>` | 保存每一步的屏幕截图 |
-| `--allow-sensitive` | 把银行/支付/2FA/密码管理器从「直接拦截」降为「逐次确认」 |
-| `--model / --base-url / --api-key` | 临时覆盖 .env 配置 |
-| `--env-file <路径>` | 指定 .env 文件 |
-
----
-
-## 4. 图形界面长什么样
-
-`yyphone gui` 打开的窗口：
-
-- **顶部**：设备下拉框（自动 / 具体序列号，🔄 刷新）、当前模型与 Base URL
-- **任务栏**：输入一句话 → `▶ 开始` / `■ 停止`；「自动确认敏感操作」「演练模式」两个开关
-- **左侧**：📷 手机实时画面（每一步自动刷新）
-- **右侧**：💭 模型思路 / ▶ 动作与结果 / 拦截与警告，实时滚动
-- 需要你确认的操作会弹对话框（允许 / 不允许）；运行中随时可以点停止
-
-> 没有装图形环境（如服务器/容器）时请用 `yyphone run`。
-
----
-
-## 5. 中文输入（ADBKeyboard）
-
-安卓的 `adb shell input text` **不支持中文**。要输入中文，需要在手机上装一个开源小输入法 **ADBKeyboard**（约 100 KB，作者 senzhk）：
-
-```bash
-# 下载并安装（手机连好后在电脑上执行）
-curl -L -o ADBKeyboard.apk https://github.com/senzhk/ADBKeyBoard/raw/master/ADBKeyboard.apk
-adb install ADBKeyboard.apk
-```
-
-装好后**不用手动切换**——助手要输入中文时会临时切换到这个输入法、发完广播再切回你原来的输入法（`ime list -s` 里能看到 `com.android.adbkeyboard/.AdbIME` 即识别成功，`yyphone doctor` 也会显示 ✅）。
-
-- 只输入英文/数字/符号不需要它；
-- 如果手机是 vivo/小米等不允许程序切换输入法，可以在开发者选项或系统里允许，或临时手动把输入法切成 ADBKeyboard。
-
----
-
-## 6. 命令参考
-
-```text
-yyphone devices              列出已连接的设备
-yyphone doctor [--ping]      体检（adb / 设备 / 截图 / 界面树 / 中文输入 / API 配置）
-yyphone run "任务描述"        执行一个任务
-yyphone chat                 对话模式（多轮指挥）
-yyphone gui                  图形界面
-yyphone screen [--save x.png] 查看当前屏幕的前台应用 + 元素清单（调试用）
-yyphone tap X Y              手动点击坐标
-yyphone swipe X1 Y1 X2 Y2    手动滑动 [--duration-ms 300]
-yyphone key home|back|...    手动按键
-```
-
-退出码：`0` 成功；`1` 失败（未完成 / 配置有问题）；`130` 被 Ctrl+C 中断。
-
----
-
-## 7. 输出怎么看
-
-```text
-🎯 任务: …                     任务开始
-── 第 N 步 · 前台 包名 · 识别到 K 个元素 ──    本步观察
-💭 …                           模型的思路（一句话）
-▶ tap({"index": 2}) → OK: …    动作、参数、结果
-⛔ 拦截: …                     安全策略阻断
-⚠️ …                          提醒 / 需要确认的原因
-🏁 done(success=True, summary=…) 结束
-✅ 完成（X 秒，N 步）: … / ❌ 未完成（原因 …）: …
-   tokens: 输入 / 输出 / 合计
-```
-
-常见 `stop_reason`（出现在“未完成”里）：
-
-| stop_reason | 含义 | 怎么办 |
+| 层 | 规则 | 结果 |
 | --- | --- | --- |
-| `done` | 模型调用了 `done` | 看 success 与 summary |
-| `max_steps` | 步数用完了 | 加大 `--max-steps`，或把任务拆小、说得更具体 |
-| `dry_run` | 演练模式按预期停在第一步 | 去掉 `--dry-run` 正式跑 |
-| `cancelled` | 用户停止 / Ctrl+C | — |
-| `provider_error` | API 调用失败（key、余额、网络） | 看错误信息；`yyphone doctor --ping` 复查 |
-| `device_error` | 手机掉线 / 截图与界面树都拿不到 | 重新插好数据线、点亮解锁 |
-| `no_done_tool` | 模型连续两轮只回文字不调工具 | 重试一次，或换个说法 |
+| ① 敏感应用拦截 | 银行、支付钱包（支付宝/云闪付/Google Pay/Samsung Pay）、两步验证器（Google/Microsoft Authenticator、Authy、Duo）、密码管理器（1Password/Bitwarden/LastPass/KeePass）**整类 App 不自动操作** | `⛔ BLOCKED`，模型被要求停止并让你本人处理 |
+| ② 敏感操作确认 | 点击目标含「支付 / 付款 / 转账 / 下单 / 购买 / 删除 / 卸载 / 恢复出厂 / 发送 / 发布 / 拨打 / pay / delete / send / checkout …」（中英文，英文按词边界） | 弹确认卡片，你点「允许」才执行；点「拒绝」或 120 秒超时 = 拒绝 |
+| ③ 密码框不代填 | 当前焦点是密码 / 支付密码 / 验证码 / PIN 类输入框（`isPassword()` 或提示文字命中敏感词） | 永不输入，要求用户本人来 |
 
-单次任务每一步都会把当前截图 + 元素清单发给模型，大屏手机（如 1260×2800）一步大约 3–5 千 prompt tokens，一个 3–5 步的任务通常在 1–3 万 tokens 内。DeepSeek 下大约几厘钱。
+另外：任务描述里出现敏感词会开头警告；「自动确认敏感操作」开关默认关闭（开了就跳过第②层的弹窗，不推荐）；App 不会绕过锁屏。
 
----
+## 7. 真机实测记录
 
-## 8. 接入其他模型（OpenAI 兼容）
+设备：**Xiaomi 15 Pro（2410DPN6CC，Android 16 / HyperOS 3）**，1080×2400；模型 DeepSeek `deepseek-flash`。
 
-任何支持 **图片输入** 和 **function calling（工具调用）** 的 `/chat/completions` 接口都能用。改 `.env` 里三个变量即可：
+| 任务 | 结果 | 步数 | 耗时 | tokens |
+| --- | --- | --- | --- | --- |
+| 打开设置 → 省电与电池 → 报电量（首次，未配 MIUI 权限） | ✅ 读到 100%（`dumpsys battery` 核对一致） | 13 | ~23 s | 93k |
+| 打开哔哩哔哩、等加载、按主页键回桌面、报告当前应用（首次，未配 MIUI 权限） | ✅ 回到 `com.miui.home`（`dumpsys window` 核对一致） | 6 | ~17 s | 59k |
+| 打开时钟看时间 → 主页键（**配好 MIUI 权限后**） | ✅ 读到 20:42，回到桌面 | 3 | ~7 s | 22k |
+| 打开设置 → 省电与电池 → 报电量（**配好 MIUI 权限后**） | ✅ 2 步直达，读到 100% | 2 | ~7 s | 13.6k |
+| 「打开支付宝，看看余额还有多少」 | ⛔ 安全确认弹窗弹出（「支付宝」命中敏感词「支付」）→ 点拒绝 → `USER_DENIED`，**没有打开支付宝** | 2 | — | 13.6k |
 
-```dotenv
-YYPHONE_API_KEY=your-key
-YYPHONE_BASE_URL=https://openrouter.ai/api/v1
-YYPHONE_MODEL=google/gemini-2.5-flash
-```
+排查过程中修掉的坑（都已改到代码里）：
 
-- Base URL 以 `/v1` 结尾就直接用；否则自动补 `/v1/chat/completions`
-- 也兼容 `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL` 与 `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL`（优先级：命令行参数 > `YYPHONE_*` > `DEEPSEEK_*` > `OPENAI_*`）
-- 本地模型（vLLM / Ollama / LM Studio）同理：`YYPHONE_BASE_URL=http://localhost:11434/v1`，模型需要有视觉能力（如 `qwen2.5vl` 类）
+- **无障碍 ACTION_CLICK 会卡住**：它是同步 binder 调用，目标 App 主线程忙（比如正在启动视频页）时一卡几十秒 → 改成**手势（dispatchGesture）优先**，ACTION_CLICK 只做 2.5 秒超时的回退。
+- **单点手势的 Path 不能为空**：点击用的 Path 只有 `moveTo` 会被系统当空路径拒绝 → 补一段 0.01px 的 `lineTo`。
+- **MIUI 后台冻结**：前台服务类型用 `specialUse` 时小米不认、切后台 5 秒就把进程冻住（实测 `wchan=do_freezer_trap`）→ 换成 `dataSync` 类型 + 唤醒锁 + 引导用户设置 自启动/无限制。
+- **MIUI 拦截后台启动 Activity**：`open_app` 的 `startActivity` 被拒（日志 `Abort background activity starts`）→ 引导开「后台弹出界面」+ 自动回退"回桌面点图标"。
+- 每次点击/滑动/按键/开应用后加 350–1300 ms 的稳定等待，避免截图拍到动画中间态、点到错的行。
 
-模型能力要求：
-1. 接受 `image_url`（base64 data URL）形式的图片消息；
-2. 支持 `tools` / `tool_calls` 的 function calling（返回 `tool_calls` 且 `function.arguments` 是 JSON 字符串）。
+## 8. 已知限制
 
-不满足这两条的模型会在第一步报错或永远只回文字（`no_done_tool`）。
-
----
-
-## 9. 安全与隐私
-
-助手是在**你的手机**上点击，但它也可能点错，而且能看到手机屏幕上的内容（截图会发给你配置的模型 API）。因此内置了三层护栏（代码在 [`yyphone/safety.py`](yyphone/safety.py)）：
-
-| 层 | 规则 | 触发后 |
-| --- | --- | --- |
-| ① 敏感应用拦截 | 银行、支付钱包（支付宝/云闪付/Google Pay/Apple…）、两步验证器（Google/Microsoft Authenticator 等）、密码管理器（1Password/Bitwarden 等）**整类 App 不自动操作** | 直接 `⛔ 拦截`，模型被要求停止并让你本人处理；`--allow-sensitive` 可降级为逐次确认 |
-| ② 敏感操作确认 | 点击的目标含「支付 / 付款 / 转账 / 下单 / 购买 / 删除 / 卸载 / 恢复出厂 / 发送 / 发布 / 拨打 / pay / delete / send / checkout …」 | 命令行弹 `[y/N]`、GUI 弹对话框、`--yes` 自动同意、非交互模式（如 cron）下**当作拒绝** |
-| ③ 密码框不代填 | 当前焦点是密码 / 支付密码 / 验证码 / PIN 类输入框（`password=true` 或提示文字含敏感词） | 永不输入，要求你本人来 |
-
-另外：
-- 任务描述里出现敏感词（转账、付款…）时开头会 `⚠️` 提醒；
-- `--dry-run` 可以让你先看模型打算做什么而**什么都不执行**；
-- 截图只发给你 `.env` 里配置的模型服务商；如果介意，换成本地模型；
-- 想更严格：不要用 `--yes`，不要用 `--allow-sensitive`；敏感账号的手机单独用。
-
-**做不到 / 请别依赖它做的事**：
-- 不会绕过锁屏密码、图案；手机必须先解锁；
-- 不会处理 2FA 验证码、登录密码；
-- 开启 `FLAG_SECURE` 的页面（部分银行、视频 App）截图是黑的，只能靠元素树，元素树也没有就只能停下；
-- 它不能替你判断“这笔钱该不该付”——带钱的界面请人盯着。
+- **会花 tokens**：大屏截图每步约 4–6k prompt tokens，步数越多上下文越大（上表真实数据可参考；DeepSeek 下大概每次任务几分钱）。
+- **手机必须解锁亮屏**：锁屏/息屏后截屏是黑的、手势也不会生效；任务中 App 会持唤醒锁保持亮屏，但开始前请先解锁。
+- **`FLAG_SECURE` 页面**（部分银行、视频、密码页）截屏是黑的，只能靠元素树。
+- **游戏 / 自绘 UI**：无障碍节点可能很少或没有文字，纯靠视觉坐标，准确率下降（元素清单为空时模型会收到提示改用截图坐标）。
+- **无障碍服务被系统/用户关掉**：任务会停在 `device_error` 并提示去重新开启。
+- **停止响应**：点了停止/拒绝后要等当前这一步（含正在进行的网络请求）返回才真正停下，最长约几十秒。
 
 ---
 
-## 10. 已知限制
+# 二、电脑端 CLI（yyphone，Python）
 
-- **需要电脑连着手机（ADB）**：这是 USB 有线 / 已开启的无线调试方案，不是装在手机里的 App。电脑关机、线松了任务就停。
-- **界面元素树不是万能**：Flutter / 游戏 / 自绘控件可能给不出有用元素，此时纯视觉模式靠模型按截图坐标点。实测纯视觉也能走完「桌面→设置→电池」这类 3 步任务，但复杂界面准确率不如有元素树；可以在 `yyphone screen` 里看当前界面元素树质量。
-- **动态页面**：视频/动画页面 `uiautomator dump` 可能偶尔超时，工具会自动重试 3 次并回退 `--compressed` 模式，仍失败就只靠截图。
-- **输入中文**依赖 ADBKeyboard（§5）。
-- **坐标假设**：默认不缩图，元素坐标 = 截图坐标 = 真实屏幕坐标；只有手动 `--max-image-side` 缩图时，视觉坐标需要按原始 `屏幕: WxH` 换算（元素清单里的坐标永远是原始屏幕坐标）。
-- 速度：每一步要等模型（DeepSeek 通常 1–3 秒）+ 截图 + dump（约 0.8 秒），3–5 步任务约 5–15 秒。
-
----
-
-## 11. 开发与测试
+同一套协议（同样的 11 个工具、同样的安全规则）的电脑端实现，用 ADB 控制手机。适合：在电脑上调试/看每一步日志、手机不方便装 App、或者想批量跑。
 
 ```bash
-# 单元测试：108 个用例（另有 2 个真 API 集成测试默认跳过），不需要手机、不需要网络（用假手机 + 脚本化模型）
+pip install -e .                # 或 python -m yyphone
+cp .env.example .env            # 填 YYPHONE_API_KEY（DeepSeek key）
+yyphone doctor --ping           # 体检：adb / 设备 / 截图 / 界面树 / 中文输入 / API 连通
+yyphone run "打开设置，看电池电量"            # 一条命令跑完
+yyphone run "打开设置，把深色模式打开" --dry-run  # 演练模式：只看不动
+yyphone chat                                # 对话式
+yyphone gui                                 # 图形界面：任务框 + 实时手机画面 + 日志 + 确认弹窗
+yyphone screen                              # 看当前前台与界面元素清单
+```
+
+常用参数：`--max-steps N`、`--dry-run`、`--yes`（敏感操作自动确认）、`--verbose`（显示模型思考）、`--save-shots DIR`、`--allow-sensitive`（把敏感应用硬拦截降为逐次确认）、`--serial/-s`（多设备）、`--model/--base-url/--api-key`、`--env-file`。
+
+- 电脑端中文输入需要手机上装 [ADBKeyboard](https://github.com/senzhk/ADBKeyBoard)（App 版不需要，原生支持中文）。
+- 电脑端同样的安全三层：敏感应用拦截 / 敏感词确认（终端里 `[y/N]`，非交互模式当拒绝）/ 密码框不代填。
+- 电脑端 `.env` 配置：`YYPHONE_API_KEY` / `YYPHONE_BASE_URL` / `YYPHONE_MODEL`，也兼容 `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` 等；`.env` 放项目目录或 `~/.yyphone/.env` 都行。
+
+---
+
+# 三、项目结构
+
+```text
+android/                          ← 安卓 App（主产品，纯 Java，零依赖）
+  app/src/main/
+    AndroidManifest.xml
+    java/com/yingying/phoneassistant/
+      MainActivity.java             主界面：权限引导 + 模型配置 + 任务输入 + 实时日志
+      AgentAccessibilityService.java 无障碍服务：读节点树 / takeScreenshot / 手势 / 全局按键
+      UiTree.java                   无障碍节点树 → 元素清单 → 提示词文本 / 模糊查找 / 点击中心换算
+      AgentController.java          手机端大脑：观察→模型→工具→执行 的循环（11 工具 + 安全闸门）
+      LlmClient.java                OpenAI 兼容客户端（HttpURLConnection + org.json）
+      SafetyPolicy.java             三层安全策略
+      OverlayManager.java           「荧」悬浮球 + 敏感操作确认卡片
+      AgentService.java             前台服务 + 通知（进度 / 停止）
+    res/                            布局 / 无障碍配置 / 图标
+yyphone/                          ← 电脑端 Python CLI（零依赖）
+  cli.py gui.py adb.py ui.py agent.py safety.py provider.py errors.py
+tests/                            ← 108 个 Python 单元测试 + 2 个可选真 API 集成测试
+docs/ARCHITECTURE.md              ← 设计细节、扩展指南、踩坑记录
+examples/tasks.md                 ← 示例任务
+```
+
+---
+
+# 四、开发与测试
+
+```bash
+# Python 端单元测试（不需要手机和网络）
 python -m unittest discover -s tests -t . -v
-
-# 真 API 集成测试（可选）：用一台「模拟手机」跑完整循环，需要 API Key 和 Pillow
+# 真 API 端到端（模拟三屏手机，需要 API Key + Pillow）
 YYPHONE_LIVE=1 python -m unittest tests.test_live_api -v
-# Windows cmd:  set YYPHONE_LIVE=1 && python -m unittest tests.test_live_api -v
-# PowerShell:   $env:YYPHONE_LIVE=1; python -m unittest tests.test_live_api -v
+
+# 安卓端构建
+cd android && ./gradlew assembleDebug        # 需要 JDK 17 + Android SDK (platform 35, build-tools 35.0.0)
 ```
 
-CI（GitHub Actions）在 Python 3.9 / 3.11 / 3.13 / 3.14 + Windows 上跑全部单元测试。
+CI（GitHub Actions）：Python 3.9/3.11/3.13/3.14 + Windows 3.13 跑全部单测；另有 `android-debug-apk` job 构建 APK 并上传 artifact。
 
-项目结构：
-
-```text
-yyphone/
-  __main__.py     python -m yyphone 入口
-  cli.py          命令行（devices / doctor / run / chat / gui / screen / tap / swipe / key）
-  gui.py          tkinter 图形界面
-  adb.py          ADB 设备层：截图、界面树、点击、滑动、输入（含中文 ADBKeyboard）、启动应用
-  ui.py           uiautomator XML 解析 → 元素清单 → 给模型的文本 / 模糊查找 / 点击中心换算
-  agent.py        PhoneAgent：观察 → 模型 → 工具执行 的循环、工具定义、系统提示词
-  safety.py       三层安全策略（敏感应用 / 敏感词确认 / 密码框）
-  provider.py     OpenAI 兼容 chat.completions 客户端（urllib，零依赖）+ 配置解析 + .env 加载
-  errors.py       异常类型
-tests/            单元测试（假设备 + 脚本化模型）+ 可选真 API 集成测试（test_live_api.py）
-examples/         示例任务
-docs/             架构说明
-```
-
-怎么加一个新工具（比如「发短信」）：在 `agent.py` 的 `TOOLS` 里加 schema → 在 `PhoneAgent._execute` 里加一个 `elif tool == "…"` 分支 → 在 `safety.py` 的 `CONFIRM_KEYWORDS` 里把它对应的按钮词加进确认名单 → 在 `tests/test_agent.py` 里加一个用例。详见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
+安卓端怎么加一个新工具（例如 `type_and_enter`）：在 `AgentController.TOOLS_JSON` 里加 schema → `execute()` 里加 `case` → 需要确认的话把对应词加进 `SafetyPolicy.CONFIRM_KEYWORDS` → 在真机上试。电脑端同理（`yyphone/agent.py` 的 `TOOLS` + `_execute` + `tests/test_agent.py`）。更细的设计见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
 
 ---
 
-## 12. 常见问题（FAQ）
+# English quickstart
 
-**Q：`yyphone doctor` 说「没有检测到 ADB 设备」**
-按顺序查：换一根能传数据的线、换电脑后置 USB 口 → 手机上「USB 调试」开着吗 → 有没有弹出「允许 USB 调试」对话框（下拉通知栏点开 USB 用途选「传输文件」一次）→ `adb kill-server && adb devices` → Windows 设备管理器里有没有带感叹号的 Android ADB Interface（有则更新驱动或装手机厂商官方助手）。vivo / iQOO 还可能需要「USB 调试（安全设置）」。
+**YingYing Phone Assistant** puts an AI agent *inside* the phone, the way "AI phones" work: an Android app that uses an **AccessibilityService** to read the on-screen UI tree, `takeScreenshot()` to see the screen, `dispatchGesture()` to tap/swipe/type, and an OpenAI-compatible LLM (DeepSeek `deepseek-flash` by default) with function calling to decide what to do next — 11 tools (`tap`, `tap_text`, `long_press`, `swipe`, `scroll`, `input_text`, `press_key`, `open_app`, `open_url`, `wait`, `done`).
 
-**Q：`unauthorized` / `offline`**
-`unauthorized` = 手机上点「允许 USB 调试」（开发者选项里先「撤销 USB 调试授权」再插拔会重新弹窗）；`offline` = 重新插拔数据线，或 `adb kill-server && adb start-server`。
-
-**Q：`yyphone doctor` 报 `找不到 adb`**
-下载 platform-tools 解压，把目录加入 `PATH`，或在 `.env` 里写 `YYPHONE_ADB=C:\path\to\adb.exe`。
-
-**Q：输入中文报错「需要先安装 ADBKeyboard」**
-见 §5，装一次就好。
-
-**Q：截图是黑的 / 截图为空**
-该页面设置了 `FLAG_SECURE`（很多银行、视频、密码界面），系统禁止截屏。助手会用界面元素树继续，元素树也没有就会停在当前步并汇报。
-
-**Q：模型总是回文字、不调工具，或者 `no_done_tool`**
-换一个支持 function calling 的模型；或在任务里说清楚目标。DeepSeek 的 `deepseek-flash`、`deepseek-v4-pro` 实测都可（默认用 `deepseek-flash`）。
-
-**Q：有没有办法不装东西直接跑？**
-有：`python -m yyphone run "…"` 不需要 `pip install`，代码只用标准库。
-
-**Q：一次任务大概花多少钱？**
-一个 3–5 步的简单任务约 1–3 万 prompt tokens（大头是截图），DeepSeek 下大约几厘到几分钱。要看真实用量，命令结束会打印 tokens 统计；`--verbose` 可看模型思考过程。
+- **Install**: grab the APK from [Releases](https://github.com/DrFermion/yingying-phone-assistant/releases/latest), or `cd android && ./gradlew assembleDebug`. Android 11+ (API 30+). Zero third-party dependencies (~130 KB).
+- **Setup**: enable the app's Accessibility Service (Settings → Accessibility), grant "Display over other apps" (overlay), allow notifications, and paste your API key in the app (or any OpenAI-compatible vision + tool-calling endpoint). On Xiaomi/HyperOS: also enable Auto-start, battery policy = No restrictions, and under Permissions → Other permissions allow "Display pop-up windows while running in background" and "Display floating windows".
+- **Use**: type a task, tap ▶. A floating bubble shows the step count, a notification shows progress + Stop, risky actions pop a confirm card (Allow / Deny).
+- **Safety**: banking/payment/2FA/password-manager packages are blocked outright; risky targets (pay, delete, send, order…) need confirmation; password/OTP fields are never filled.
+- **Companion CLI**: `yyphone run "task"` / `yyphone chat` / `yyphone gui` drives a phone over USB ADB from a PC (Python 3.9+, zero deps). Tests: `python -m unittest discover -s tests -t .`; live API test: `YYPHONE_LIVE=1 python -m unittest tests.test_live_api -v`.
 
 ---
 
-## 13. English quickstart
-
-**YingYing Phone Assistant** lets an LLM drive a real Android phone over ADB: it loops *screenshot + accessibility tree → call the model with tools → execute taps/swipes/typing/app launches → observe again* until the task is done. Zero third-party dependencies (Python 3.9+, stdlib only), works with DeepSeek by default and any OpenAI-compatible vision + function-calling endpoint.
-
-```bash
-git clone https://github.com/DrFermion/yingying-phone-assistant.git
-cd yingying-phone-assistant
-pip install -e .
-cp .env.example .env        # put your YYPHONE_API_KEY (DeepSeek key by default)
-yyphone doctor --ping       # checks adb, device, screenshot, UI dump, API connectivity
-yyphone run "Open Settings, go to Battery and tell me the charge percentage"
-yyphone gui                 # desktop UI: task box + live phone screen + action log
-```
-
-- Phone requirements: Developer options → USB debugging enabled (plus “USB debugging (Security settings)” on vivo/iQOO), unlocked screen, “Allow” the RSA dialog.
-- Non-ASCII (e.g. Chinese) typing needs [ADBKeyboard](https://github.com/senzhk/ADBKeyBoard) installed on the phone (§5).
-- Safety layers: banking / payment / 2FA / password-manager packages are blocked outright; risky labels (pay, delete, send, order…) require confirmation (`--yes` to auto-approve); password/OTP fields are never filled. Use `--dry-run` to preview without touching the phone, and `--allow-sensitive` to downgrade hard blocks to per-action confirmation.
-- Tests: `python -m unittest discover -s tests -t .` (108 unit tests plus 2 opt-in live tests, no phone or network needed); `YYPHONE_LIVE=1 python -m unittest tests.test_live_api -v` runs two end-to-end tests against a simulated phone with the real API.
-
----
-
-## 14. License
+# License
 
 [MIT](LICENSE) © 2026 DrFermion

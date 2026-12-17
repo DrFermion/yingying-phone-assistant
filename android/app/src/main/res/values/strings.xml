@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">荧荧手机助手</string>
+    <string name="service_label">荧荧手机助手</string>
+    <string name="accessibility_desc">让「荧荧手机助手」读取屏幕上的界面元素、截取屏幕并进行点击/滑动/输入，以替你自动完成用自然语言描述的手机操作。它只在你点「开始执行」后才会动手；银行、支付、两步验证、密码管理器类应用会被拦截，密码和验证码输入框永远不会代填。</string>
+</resources>

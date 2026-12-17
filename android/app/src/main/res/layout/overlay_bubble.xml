@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tv_bubble"
+    android:layout_width="46dp"
+    android:layout_height="46dp"
+    android:background="@drawable/bubble_bg"
+    android:elevation="6dp"
+    android:gravity="center"
+    android:text="荧"
+    android:textColor="#FFFFFF"
+    android:textSize="15sp"
+    android:textStyle="bold" />
